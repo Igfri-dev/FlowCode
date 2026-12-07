@@ -45,6 +45,12 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Pin the isolated MySQL service public key
+        run: |
+          echo 'MYSQL_SERVER_PUBLIC_KEY<<FLOWCODE_MYSQL_KEY' >> "$GITHUB_ENV"
+          docker exec '${{ job.services.mysql.id }}' cat /var/lib/mysql/public_key.pem >> "$GITHUB_ENV"
+          echo 'FLOWCODE_MYSQL_KEY' >> "$GITHUB_ENV"
+
       - name: Lint
         run: npm run lint
 

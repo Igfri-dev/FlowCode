@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { loadEnvConfig } from "@next/env";
 import mysql from "mysql2/promise";
+import { getMysqlSecurityOptions } from "../src/lib/mysql-security";
 
 loadEnvConfig(process.cwd(), process.env.NODE_ENV !== "production");
 
@@ -29,6 +30,7 @@ async function main() {
     }
 
     connection = await mysql.createConnection({
+      ...getMysqlSecurityOptions(),
       host: process.env.MYSQL_HOST ?? "127.0.0.1",
       port: Number(process.env.MYSQL_PORT ?? 3306),
       user: process.env.MYSQL_USER ?? "root",

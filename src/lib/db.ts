@@ -1,4 +1,5 @@
 import mysql, { type QueryOptions, type RowDataPacket } from "mysql2/promise";
+import { getMysqlSecurityOptions } from "./mysql-security";
 
 const globalForMysql = globalThis as typeof globalThis & {
   flowcodePool?: mysql.Pool;
@@ -7,6 +8,7 @@ const globalForMysql = globalThis as typeof globalThis & {
 export function getPool() {
   if (!globalForMysql.flowcodePool) {
     globalForMysql.flowcodePool = mysql.createPool({
+      ...getMysqlSecurityOptions(),
       host: process.env.MYSQL_HOST ?? "127.0.0.1",
       port: Number(process.env.MYSQL_PORT ?? 3306),
       user: process.env.MYSQL_USER ?? "root",
