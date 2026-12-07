@@ -1,5 +1,29 @@
 # FlowCode MySQL setup / Instalación de MySQL
 
+## Secure connections / Conexiones seguras
+
+mysql2 3.26+ blocks unverified RSA public-key retrieval. Connections using
+`caching_sha2_password` or `sha256_password` may otherwise fail with
+`PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED`, including after a database restart.
+Set `MYSQL_SSL=true` to use TLS with certificate verification. If the server
+uses a private CA, also set `MYSQL_SSL_CA` to the trusted CA's PEM contents.
+Alternatively, set `MYSQL_SERVER_PUBLIC_KEY` to the server's trusted RSA public
+key supplied by your database administrator. Both PEM settings support literal
+`\n` sequences. These settings apply to the app, email worker, database setup,
+and integration suite. Do not enable unverified public-key retrieval to bypass
+the protection. CI pins the public key read directly from its isolated container.
+
+mysql2 3.26+ bloquea la obtención de claves RSA sin verificar. La autenticación
+con `caching_sha2_password` o `sha256_password` puede fallar con
+`PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED`, incluso después de reiniciar MySQL.
+Configura `MYSQL_SSL=true` para usar TLS con verificación del certificado.
+Si usas una CA privada, indica su contenido PEM confiable en `MYSQL_SSL_CA`.
+Como alternativa, indica la clave pública RSA confiable del servidor en
+`MYSQL_SERVER_PUBLIC_KEY`, obtenida de tu administrador. Ambos campos PEM
+admiten secuencias literales `\n`. La configuración se aplica a la aplicación,
+el worker de correo, el instalador y las pruebas de integración. No habilites
+la obtención de claves sin verificar para evitar este control.
+
 ## English
 
 1. Start MySQL and install dependencies with `npm ci`.

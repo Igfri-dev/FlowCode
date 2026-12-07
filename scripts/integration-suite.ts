@@ -8,6 +8,7 @@ import { createRequire } from "node:module";
 import { setTimeout as delay } from "node:timers/promises";
 import { loadEnvConfig } from "@next/env";
 import mysql, { type RowDataPacket } from "mysql2/promise";
+import { getMysqlSecurityOptions } from "../src/lib/mysql-security";
 import { verifyPassword } from "../src/lib/password";
 
 loadEnvConfig(process.cwd());
@@ -58,6 +59,7 @@ async function main() {
     throw new Error("Invalid generated integration database name.");
   }
   const connection = await mysql.createConnection({
+    ...getMysqlSecurityOptions(),
     host: process.env.MYSQL_HOST ?? "127.0.0.1",
     port: Number(process.env.MYSQL_PORT ?? 3306),
     user: process.env.MYSQL_USER ?? "root",
