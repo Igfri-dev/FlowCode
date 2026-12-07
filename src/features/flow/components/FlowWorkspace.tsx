@@ -1,45 +1,48 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
-import {
-  addEdge,
-  type IsValidConnection,
-  type OnConnect,
-} from "@xyflow/react";
-import { FlowEditor } from "@/components/editor/FlowEditor";
+import { addEdge, type IsValidConnection, type OnConnect } from "@xyflow/react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { flowEdgeComponents } from "@/components/editor/edges";
+import { FlowEditor } from "@/components/editor/FlowEditor";
 import { ExerciseModePanel } from "@/features/exercises/components/ExerciseModePanel";
-import type { ExerciseStarterDiagram } from "@/features/exercises/types";
-import { useI18n } from "@/features/i18n/I18nProvider";
+import type {
+  Exercise,
+  ExerciseStarterDiagram,
+} from "@/features/exercises/types";
 import { createFlowEditorEdge } from "@/features/flow/flow-edge-factory";
 import { createFlowEditorNode } from "@/features/flow/flow-node-factory";
 import { validateFlowConnection } from "@/features/flow/flow-validation";
 import { initialFlowNodes } from "@/features/flow/initial-diagram";
+import type { ImportedFlowNode } from "@/features/flow/parser";
+import { useI18n } from "@/features/i18n/I18nProvider";
 import type {
   FlowFunctionDefinition,
   FlowNodeType,
   FlowProgram,
 } from "@/types/flow";
-import { FlowCodePanel } from "./FlowCodePanel";
-import {
-  FlowDialogModal,
-  type FlowDialogRequest,
-} from "./FlowDialogModal";
+import { FlowCodeTools } from "./FlowCodeTools";
+import { FlowActionIcon } from "./FlowActionIcon";
+import { FlowDialogModal, type FlowDialogRequest } from "./FlowDialogModal";
 import { FlowExecutionHistoryPanel } from "./FlowExecutionHistoryPanel";
 import { FlowExecutionPanel } from "./FlowExecutionPanel";
+import { FlowExerciseTestPanel } from "./FlowExerciseTestPanel";
 import { FlowExportModal } from "./FlowExportModal";
 import { FlowFunctionPanel } from "./FlowFunctionPanel";
 import { FlowFunctionParameterModal } from "./FlowFunctionParameterModal";
-import { FlowImportPanel } from "./FlowImportPanel";
 import { FlowInputModal } from "./FlowInputModal";
 import { FlowOutputPanel } from "./FlowOutputPanel";
+import { FlowProjectPanel } from "./FlowProjectPanel";
+import { FlowRecoveryPanel } from "./FlowRecoveryPanel";
 import { FlowSidebar } from "./FlowSidebar";
+import { FlowSubmissionPanel } from "./FlowSubmissionPanel";
 import { FlowValidationPanel } from "./FlowValidationPanel";
 import { FlowVariablesPanel } from "./FlowVariablesPanel";
 import { flowNodeComponents } from "./nodes";
 import { FlowNodeRenderProvider } from "./nodes/FlowNodeRenderContext";
 import {
   clearFunctionReferences,
+  getNextFunctionCounter,
+  getNextNodeCounter,
 } from "./workspace/flowWorkspaceSerialization";
 import { useFlowDragPositioning } from "./workspace/useFlowDragPositioning";
 import { useFlowExecution } from "./workspace/useFlowExecution";
@@ -53,23 +56,60 @@ import {
   useFlowNodeEditing,
 } from "./workspace/useFlowNodeEditing";
 import { useFlowProgramState } from "./workspace/useFlowProgramState";
+import { useFlowWorkspaceRecovery } from "./workspace/useFlowWorkspaceRecovery";
+import { useBlockDisplayPreference } from "./workspace/useBlockDisplayPreference";
 
 type PendingFlowDialog = FlowDialogRequest & {
   onConfirm: () => void;
 };
 
-export function FlowWorkspace() {
+type FlowWorkspaceProps = {
+  databaseExercises: Exercise[];
+  editingSubmission?: {
+    id: number;
+    title: string;
+    submissionDeadline: string | null;
+  };
+  initialExerciseId?: string | null;
+  initialProgram?: FlowProgram;
+  draftStorageKey?: string;
+  isReviewMode?: boolean;
+  allowSubmissions?: boolean;
+  enableProjectSaving?: boolean;
+  project?: {
+    id: number;
+    title: string;
+  };
+};
+
+export function FlowWorkspace({
+  databaseExercises,
+  editingSubmission,
+  initialExerciseId,
+  initialProgram,
+  draftStorageKey,
+  isReviewMode = false,
+  allowSubmissions = true,
+  enableProjectSaving = false,
+  project,
+}: FlowWorkspaceProps) {
   const { language, t } = useI18n();
+  const { displayMode: blockDisplayMode, setDisplayMode: setBlockDisplayMode } =
+    useBlockDisplayPreference();
+  const isEditingSubmission = editingSubmission !== undefined;
   const nextNodeId = useRef(initialFlowNodes.length);
   const nextFunctionId = useRef(0);
+  const hasLoadedInitialProgramRef = useRef(false);
+  const [programReady, setProgramReady] = useState(!initialProgram);
   const loadedExerciseStarterCodeRef = useRef<string | null>(null);
   const [blockedConnectionMessage, setBlockedConnectionMessage] = useState<
     string | null
   >(null);
-  const [dialogRequest, setDialogRequest] =
-    useState<PendingFlowDialog | null>(null);
-  const [selectedExerciseId, setSelectedExerciseId] = useState<string | null>(
+  const [dialogRequest, setDialogRequest] = useState<PendingFlowDialog | null>(
     null,
+  );
+  const [selectedExerciseId, setSelectedExerciseId] = useState<string | null>(
+    initialExerciseId ?? null,
   );
   const {
     activeDiagramId,
@@ -88,6 +128,7 @@ export function FlowWorkspace() {
     setFunctions,
     setMainDiagram,
     setNodes,
+    showDiagram,
     validationIssues,
   } = useFlowProgramState({ t });
   const {
@@ -110,8 +151,10 @@ export function FlowWorkspace() {
     handlePauseExecution,
     handleResetExecution,
     handleRunExecution,
+    handleInstantExecution,
     handleStepExecution,
     isAutoExecutionActive,
+    isInstantExecutionActive,
     renderedEdges,
     resetExecutionForDiagram,
     setIsAutoRunning,
@@ -121,6 +164,7 @@ export function FlowWorkspace() {
     availableFunctions,
     currentProgram,
     edges,
+    onExecutionDiagramChange: showDiagram,
     t,
   });
   const requestReplaceConfirmation = useCallback(
@@ -136,9 +180,13 @@ export function FlowWorkspace() {
     [t],
   );
   const clearExerciseSelection = useCallback(() => {
+    if (isEditingSubmission) {
+      return;
+    }
+
     setSelectedExerciseId(null);
     loadedExerciseStarterCodeRef.current = null;
-  }, []);
+  }, [isEditingSubmission]);
   const {
     codeGenerationResult,
     editorShellRef,
@@ -160,9 +208,6 @@ export function FlowWorkspace() {
     resetCodeGeneration,
     setCodeGenerationResult,
     setImportCode,
-    setImportMessage,
-    setImportStatus,
-    setImportWarnings,
   } = useFlowImportExport({
     activeDiagramId,
     createEditorNodeFromImport,
@@ -247,7 +292,7 @@ export function FlowWorkspace() {
   const { exerciseCatalog, handleSelectExercise, selectedExercise } =
     useFlowExerciseMode({
       currentProgram,
-      importCode,
+      databaseExercises,
       language,
       loadedExerciseStarterCodeRef,
       loadStarterDiagram,
@@ -255,14 +300,126 @@ export function FlowWorkspace() {
       resetCodeGeneration,
       selectedExerciseId,
       setBlockedConnectionMessage,
-      setImportCode,
-      setImportMessage,
-      setImportStatus,
-      setImportWarnings,
       setIsAutoRunning,
       setSelectedExerciseId,
-      t,
     });
+
+  const loadProgramForReview = useCallback(
+    (program: FlowProgram) => {
+      const reviewMain = {
+        nodes: program.main.nodes.map((node) =>
+          createEditorNodeFromImport(node as ImportedFlowNode),
+        ),
+        edges: program.main.edges,
+      };
+      const reviewFunctions = program.functions.map((flowFunction) => ({
+        ...flowFunction,
+        nodes: flowFunction.nodes.map((node) =>
+          createEditorNodeFromImport(node as ImportedFlowNode),
+        ),
+      }));
+
+      setActiveDiagramId("main");
+      setMainDiagram(reviewMain);
+      setFunctions(reviewFunctions);
+      setNodes(reviewMain.nodes);
+      setEdges(reviewMain.edges);
+      setIsAutoRunning(false);
+      resetExecutionForDiagram("main", t("flow.main"));
+      nextNodeId.current = getNextNodeCounter({
+        main: reviewMain,
+        functions: reviewFunctions,
+      });
+      nextFunctionId.current = getNextFunctionCounter({
+        main: reviewMain,
+        functions: reviewFunctions,
+      });
+    },
+    [
+      createEditorNodeFromImport,
+      resetExecutionForDiagram,
+      setActiveDiagramId,
+      setEdges,
+      setFunctions,
+      setIsAutoRunning,
+      setMainDiagram,
+      setNodes,
+      t,
+    ],
+  );
+
+  useEffect(() => {
+    if (!initialProgram || hasLoadedInitialProgramRef.current) {
+      return;
+    }
+
+    hasLoadedInitialProgramRef.current = true;
+    loadProgramForReview(initialProgram);
+    setProgramReady(true);
+  }, [initialProgram, loadProgramForReview]);
+
+  const restoreWorkspace = useCallback(
+    ({
+      snapshot,
+      program,
+    }: {
+      snapshot: { activeDiagramId: string; exerciseId: string | null };
+      program: FlowProgram;
+    }) => {
+      loadProgramForReview(program);
+      const diagram = program.functions.find(
+        (item) => item.id === snapshot.activeDiagramId,
+      );
+      if (diagram) {
+        setActiveDiagramId(diagram.id);
+        setNodes(diagram.nodes);
+        setEdges(diagram.edges);
+        resetExecutionForDiagram(
+          diagram.id,
+          `${t("flow.function")} ${diagram.name}`,
+        );
+      }
+      if (!isEditingSubmission) setSelectedExerciseId(snapshot.exerciseId);
+      loadedExerciseStarterCodeRef.current = null;
+      setBlockedConnectionMessage(null);
+      setCodeGenerationResult(initialCodeGenerationResult);
+    },
+    [
+      isEditingSubmission,
+      loadProgramForReview,
+      resetExecutionForDiagram,
+      setActiveDiagramId,
+      setCodeGenerationResult,
+      setEdges,
+      setNodes,
+      t,
+    ],
+  );
+  const requestLeaveConfirmation = useCallback(
+    (proceed: () => void) => {
+      setDialogRequest({
+        title: language === "es" ? "¿Salir del editor?" : "Leave the editor?",
+        message:
+          language === "es"
+            ? "Tienes cambios pendientes. Puedes cancelar para guardar o entregar tu trabajo antes de salir."
+            : "You have unsaved changes. Cancel to save or submit your work before leaving.",
+        confirmLabel: language === "es" ? "Salir" : "Leave",
+        onConfirm: proceed,
+      });
+    },
+    [language],
+  );
+  const recovery = useFlowWorkspaceRecovery({
+    activeDiagramId,
+    currentProgram,
+    selectedExerciseId,
+    storageKey: draftStorageKey,
+    ready: programReady,
+    enabled: !isReviewMode,
+    createEditorNodeFromImport,
+    onRestore: restoreWorkspace,
+    onRequestLeave: requestLeaveConfirmation,
+  });
 
   const handleAddNode = useCallback(
     (type: FlowNodeType) => {
@@ -401,22 +558,7 @@ export function FlowWorkspace() {
 
   const handleSelectDiagram = useCallback(
     (diagramId: string) => {
-      const nextDiagram =
-        diagramId === "main"
-          ? currentProgram.main
-          : currentProgram.functions.find(
-              (flowFunction) => flowFunction.id === diagramId,
-            );
-
-      if (!nextDiagram) {
-        return;
-      }
-
-      setMainDiagram(currentProgram.main);
-      setFunctions(currentProgram.functions);
-      setActiveDiagramId(diagramId);
-      setNodes(nextDiagram.nodes);
-      setEdges(nextDiagram.edges);
+      if (!showDiagram(diagramId)) return;
       setIsAutoRunning(false);
       resetExecutionForDiagram(
         diagramId,
@@ -432,12 +574,8 @@ export function FlowWorkspace() {
     [
       currentProgram,
       resetExecutionForDiagram,
-      setActiveDiagramId,
-      setEdges,
-      setFunctions,
       setIsAutoRunning,
-      setMainDiagram,
-      setNodes,
+      showDiagram,
       t,
     ],
   );
@@ -562,7 +700,13 @@ export function FlowWorkspace() {
   );
 
   return (
-    <>
+    <div className="flow-workspace flex w-full min-w-0 flex-col gap-5">
+      <h1 className={project?.title || editingSubmission?.title
+        ? "text-xl font-semibold tracking-tight text-slate-900"
+        : "sr-only"}>
+        {project?.title ?? editingSubmission?.title ??
+          (language === "es" ? "Editor de algoritmos" : "Algorithm editor")}
+      </h1>
       <input
         ref={importJsonInputRef}
         type="file"
@@ -573,8 +717,30 @@ export function FlowWorkspace() {
           void handleImportJsonFileChange(event);
         }}
       />
-      <section className="grid min-h-[calc(100vh-6rem)] w-full grid-cols-1 gap-4 lg:grid-cols-[280px_minmax(0,1fr)] xl:grid-cols-[280px_minmax(0,1fr)_320px] 2xl:grid-cols-[300px_minmax(0,1fr)_340px]">
-        <div className="flex min-w-0 flex-col gap-4">
+      {!isReviewMode ? <FlowRecoveryPanel recovery={recovery} /> : null}
+      <ExerciseModePanel
+        key={selectedExercise?.id ?? "unselected"}
+        exercises={exerciseCatalog}
+        selectedExercise={selectedExercise}
+        onSelectExercise={handleSelectExercise}
+        showExerciseSelector={!isEditingSubmission}
+      />
+      <section className="workspace-grid grid w-full min-w-0 grid-cols-1 items-start gap-6 lg:grid-cols-[224px_minmax(0,1fr)] xl:grid-cols-[224px_minmax(0,1fr)_256px] 2xl:grid-cols-[240px_minmax(0,1fr)_280px]">
+        <div
+          id="workspace-blocks"
+          className="workspace-library order-2 flex min-w-0 scroll-mt-24 flex-col gap-4 lg:order-1"
+        >
+          <a
+            href="#workspace-canvas"
+            className="fc-button fc-button--secondary lg:hidden"
+          >
+            {language === "es" ? "Volver al diagrama" : "Back to diagram"}
+          </a>
+          <FlowSidebar
+            onAddNode={handleAddNode}
+            displayMode={blockDisplayMode}
+            onDisplayModeChange={setBlockDisplayMode}
+          />
           <FlowValidationPanel
             issues={validationIssues}
             hasLoops={hasLoops}
@@ -588,65 +754,134 @@ export function FlowWorkspace() {
             onUpdateFunction={handleUpdateFunction}
             onDeleteFunction={handleDeleteFunction}
           />
-          <FlowSidebar onAddNode={handleAddNode} />
         </div>
 
-        <div className="flex min-w-0 flex-col gap-4">
-          <ExerciseModePanel
-            exercises={exerciseCatalog}
-            selectedExercise={selectedExercise}
-            onSelectExercise={handleSelectExercise}
-          />
-          <div className="flex min-h-[620px] min-w-0 flex-col overflow-hidden rounded-lg border border-neutral-300/80 bg-white shadow-lg shadow-neutral-300/50">
-            <div className="flex min-h-12 flex-col gap-3 border-b border-neutral-200 bg-white/95 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="min-w-0">
-                <p className="text-sm font-semibold text-neutral-950">
-                  {t("flow.diagram")} {activeDiagramName}
-                </p>
-                <p className="text-xs text-neutral-500">
-                  {t("flow.diagramHelp")}
-                </p>
+        <div className="order-1 flex min-w-0 flex-col gap-4 lg:order-2">
+          <div
+            id="workspace-canvas"
+            className="workspace-canvas flex h-[var(--workspace-canvas-height)] min-w-0 scroll-mt-24 flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm shadow-slate-200/40"
+          >
+            <div className="canvas-header flex min-w-0 flex-nowrap items-center gap-3 overflow-x-auto border-b border-slate-200 bg-slate-50/80 px-4 py-3">
+              <a
+                href="#workspace-blocks"
+                className="fc-button fc-button--secondary shrink-0 lg:hidden"
+              >
+                {language === "es" ? "Agregar bloques" : "Add blocks"}
+              </a>
+              <div className="canvas-heading flex shrink-0 items-center gap-3">
+                <div className="flex min-w-0 items-center gap-3">
+                  <span
+                    aria-hidden="true"
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-emerald-700 shadow-sm"
+                  >
+                    <FlowActionIcon action="diagram" />
+                  </span>
+                  <div className="min-w-0 max-w-52">
+                    <p className="truncate text-sm font-semibold text-slate-900">
+                      {t("flow.diagram")} {activeDiagramName}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-slate-500">
+                      {t("flow.diagramHelp")}
+                    </p>
+                  </div>
+                </div>
               </div>
-              <div className="flex min-w-0 flex-wrap items-center gap-2 sm:justify-end">
-                <button
-                  type="button"
-                  onClick={handleImportJsonButtonClick}
-                  className="rounded-md border border-neutral-300 bg-white px-3 py-2 text-xs font-semibold text-neutral-800 shadow-sm transition-all hover:-translate-y-px hover:border-neutral-500 hover:bg-neutral-50 hover:text-neutral-950 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2 active:translate-y-0 active:shadow-sm"
+              <div className="canvas-toolbar ml-auto flex shrink-0 flex-nowrap items-center gap-1.5">
+                {!isReviewMode ? (
+                  <div
+                    role="group"
+                    aria-label={
+                      language === "es"
+                        ? "Historial de edición"
+                        : "Edit history"
+                    }
+                    className="canvas-toolbar-group"
+                  >
+                    <button
+                      type="button"
+                      onClick={recovery.undo}
+                      disabled={!recovery.canUndo}
+                      title={
+                        language === "es"
+                          ? "Deshacer (Ctrl/Cmd+Z)"
+                          : "Undo (Ctrl/Cmd+Z)"
+                      }
+                      className="fc-button fc-button--secondary !px-2 !text-xs"
+                    >
+                      <FlowActionIcon action="undo" />
+                      {language === "es" ? "Deshacer" : "Undo"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={recovery.redo}
+                      disabled={!recovery.canRedo}
+                      title={
+                        language === "es"
+                          ? "Rehacer (Ctrl/Cmd+Shift+Z)"
+                          : "Redo (Ctrl/Cmd+Shift+Z)"
+                      }
+                      className="fc-button fc-button--secondary !px-2 !text-xs"
+                    >
+                      <FlowActionIcon action="redo" />
+                      {language === "es" ? "Rehacer" : "Redo"}
+                    </button>
+                  </div>
+                ) : null}
+                <div
+                  role="group"
+                  aria-label={
+                    language === "es"
+                      ? "Archivos del diagrama"
+                      : "Diagram files"
+                  }
+                  className="canvas-toolbar-group"
                 >
-                  {t("flow.importJson")}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleOpenExportModal}
-                  className="rounded-md border border-neutral-950 bg-neutral-950 px-3 py-2 text-xs font-semibold text-white shadow-sm transition-all hover:-translate-y-px hover:border-neutral-800 hover:bg-neutral-800 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2 active:translate-y-0 active:shadow-sm"
-                >
-                  {t("flow.export")}
-                </button>
+                  <button
+                    type="button"
+                    onClick={handleImportJsonButtonClick}
+                    className="fc-button fc-button--secondary !px-2 !text-xs"
+                  >
+                    <FlowActionIcon action="import" />
+                    {t("flow.importJson")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleOpenExportModal}
+                    className="fc-button fc-button--secondary !px-2 !text-xs"
+                  >
+                    <FlowActionIcon action="export" />
+                    {t("flow.export")}
+                  </button>
+                </div>
                 <button
                   type="button"
                   onClick={handleClearActiveDiagram}
                   disabled={!hasActiveDiagramContent}
-                  className="rounded-md border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-red-700 shadow-sm transition-all hover:-translate-y-px hover:border-red-300 hover:bg-red-50 hover:text-red-800 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 focus-visible:ring-offset-2 active:translate-y-0 active:shadow-sm disabled:cursor-not-allowed disabled:border-neutral-200 disabled:bg-neutral-100 disabled:text-neutral-400 disabled:hover:translate-y-0 disabled:hover:shadow-sm"
+                  className="fc-button fc-button--danger !px-2 !text-xs"
                 >
+                  <FlowActionIcon action="clear" />
                   {t("flow.clear")}
                 </button>
                 <FlowExecutionPanel
                   executionState={executionState}
                   isAutoRunning={isAutoExecutionActive}
+                  isInstantRunning={isInstantExecutionActive}
                   onStep={handleStepExecution}
                   onRun={handleRunExecution}
+                  onInstant={handleInstantExecution}
                   onPause={handlePauseExecution}
                   onReset={handleResetExecution}
                 />
-                <span className="rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800 shadow-sm">
-                  {t("flow.blockCount", { count: nodes.length })}
-                </span>
               </div>
+              <span className="workspace-pill shrink-0 border border-slate-200 bg-white text-slate-600">
+                {t("flow.blockCount", { count: nodes.length })}
+              </span>
             </div>
 
-            <div className="min-h-0 flex-1 bg-neutral-100">
+            <div className="canvas-body min-h-0 flex-1 bg-neutral-100">
               <FlowNodeRenderProvider value={flowNodeRenderContextValue}>
                 <FlowEditor
+                  diagramId={activeDiagramId}
                   editorShellRef={editorShellRef}
                   nodes={nodes}
                   edges={renderedEdges}
@@ -660,6 +895,69 @@ export function FlowWorkspace() {
                   isValidConnection={isValidConnection}
                   editorOverlays={
                     <>
+                      {nodes.length === 0 ? (
+                        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center p-6">
+                          <div className="max-w-xs text-center">
+                            <div
+                              aria-hidden="true"
+                              className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl border border-emerald-100 bg-white text-emerald-600 shadow-sm"
+                            >
+                              <svg
+                                width="34"
+                                height="34"
+                                viewBox="0 0 34 34"
+                                fill="none"
+                              >
+                                <rect
+                                  x="8"
+                                  y="2"
+                                  width="18"
+                                  height="10"
+                                  rx="5"
+                                  stroke="currentColor"
+                                  strokeWidth="1.5"
+                                />
+                                <path
+                                  d="M17 12v8m-3-3 3 3 3-3"
+                                  stroke="currentColor"
+                                  strokeWidth="1.5"
+                                  strokeLinecap="round"
+                                  strokeLinejoin="round"
+                                />
+                                <rect
+                                  x="5"
+                                  y="22"
+                                  width="24"
+                                  height="10"
+                                  rx="2"
+                                  stroke="currentColor"
+                                  strokeWidth="1.5"
+                                />
+                              </svg>
+                            </div>
+                            <h2 className="text-base font-semibold text-slate-800">
+                              {language === "es"
+                                ? "Todo comienza con una idea"
+                                : "Every flow starts with an idea"}
+                            </h2>
+                            <p className="mt-2 text-sm leading-relaxed text-slate-500">
+                              {language === "es"
+                                ? "Agrega tu primer bloque y conecta los pasos de tu algoritmo."
+                                : "Add your first block and connect the steps of your algorithm."}
+                            </p>
+                            <button
+                              type="button"
+                              className="fc-button fc-button--primary pointer-events-auto mt-5"
+                              onClick={() => handleAddNode("start")}
+                            >
+                              {language === "es"
+                                ? "Crear primer bloque"
+                                : "Create first block"}
+                              <span aria-hidden="true">＋</span>
+                            </button>
+                          </div>
+                        </div>
+                      ) : null}
                       <FlowInputModal
                         pendingInput={executionState.pendingInput}
                         onConfirm={handleInputConfirm}
@@ -686,9 +984,11 @@ export function FlowWorkspace() {
                         <FlowExecutionPanel
                           executionState={executionState}
                           isAutoRunning={isAutoExecutionActive}
+                          isInstantRunning={isInstantExecutionActive}
                           layout="vertical"
                           onStep={handleStepExecution}
                           onRun={handleRunExecution}
+                          onInstant={handleInstantExecution}
                           onPause={handlePauseExecution}
                           onReset={handleResetExecution}
                         />
@@ -728,7 +1028,9 @@ export function FlowWorkspace() {
                       label: t("flow.variablesPanel"),
                       buttonLabel: "v",
                       children: (
-                        <FlowVariablesPanel variables={executionState.variables} />
+                        <FlowVariablesPanel
+                          variables={executionState.variables}
+                        />
                       ),
                     },
                     {
@@ -736,7 +1038,10 @@ export function FlowWorkspace() {
                       label: t("flow.outputsPanel"),
                       buttonLabel: "s",
                       children: (
-                        <FlowOutputPanel outputs={executionState.outputs} />
+                        <FlowOutputPanel
+                          outputs={executionState.outputs}
+                          totalCount={executionState.outputCount}
+                        />
                       ),
                     },
                     {
@@ -746,6 +1051,7 @@ export function FlowWorkspace() {
                       children: (
                         <FlowExecutionHistoryPanel
                           history={executionState.history}
+                          totalSteps={executionState.stepCount}
                         />
                       ),
                     },
@@ -758,6 +1064,8 @@ export function FlowWorkspace() {
                       <FlowSidebar
                         layout="horizontal"
                         onAddNode={handleAddNode}
+                        displayMode={blockDisplayMode}
+                        onDisplayModeChange={setBlockDisplayMode}
                       />
                     ),
                   }}
@@ -766,25 +1074,50 @@ export function FlowWorkspace() {
             </div>
           </div>
 
-          <FlowCodePanel
-            code={codeGenerationResult.code}
-            warnings={codeGenerationResult.warnings}
+          {!isReviewMode ? (
+            <FlowExerciseTestPanel
+              currentProgram={currentProgram}
+              selectedExercise={selectedExercise}
+            />
+          ) : null}
+          <FlowCodeTools
+            generatedCode={codeGenerationResult.code}
+            generatedWarnings={codeGenerationResult.warnings}
             onGenerateCode={handleGenerateCode}
-          />
-          <FlowImportPanel
-            code={importCode}
-            message={importMessage}
-            status={importStatus}
-            warnings={importWarnings}
-            onCodeChange={setImportCode}
+            importCode={importCode}
+            importMessage={importMessage}
+            importStatus={importStatus}
+            importWarnings={importWarnings}
+            onImportCodeChange={setImportCode}
             onImportCode={handleImportCode}
           />
+          {!isReviewMode && enableProjectSaving ? (
+            <FlowProjectPanel
+              currentProgram={currentProgram}
+              project={project}
+              onSaved={recovery.markSaved}
+            />
+          ) : null}
+          {!isReviewMode && allowSubmissions ? (
+            <FlowSubmissionPanel
+              currentProgram={currentProgram}
+              editingSubmission={editingSubmission}
+              selectedExercise={selectedExercise}
+              onSaved={recovery.markSaved}
+            />
+          ) : null}
         </div>
 
-        <aside className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2 lg:col-span-2 xl:col-span-1 xl:flex xl:flex-col">
+        <aside className="workspace-results order-3 grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2 lg:col-span-2 xl:col-span-1 xl:flex xl:flex-col">
           <FlowVariablesPanel variables={executionState.variables} />
-          <FlowOutputPanel outputs={executionState.outputs} />
-          <FlowExecutionHistoryPanel history={executionState.history} />
+          <FlowOutputPanel
+            outputs={executionState.outputs}
+            totalCount={executionState.outputCount}
+          />
+          <FlowExecutionHistoryPanel
+            history={executionState.history}
+            totalSteps={executionState.stepCount}
+          />
         </aside>
       </section>
       <FlowExportModal
@@ -796,6 +1129,6 @@ export function FlowWorkspace() {
           void handleExportDiagram(options);
         }}
       />
-    </>
+    </div>
   );
 }

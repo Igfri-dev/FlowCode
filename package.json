@@ -4,33 +4,40 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
+    "build": "next build --webpack",
+    "db:setup": "tsx scripts/setup-database.ts",
+    "email:worker": "tsx scripts/email-worker.ts",
     "layout:preview": "tsx scripts/flow-layout-preview.ts",
+    "test:exercise-scope": "tsx scripts/integration-exercise-scope.ts",
+    "test:user-groups": "tsx scripts/integration-user-groups.ts",
+    "test:integration": "tsx scripts/integration-suite.ts",
     "start": "next start",
-    "lint": "eslint",
+    "lint": "biome lint .",
     "test": "tsx --test tests/**/*.test.ts"
   },
   "dependencies": {
     "@babel/parser": "^7.29.2",
     "@xyflow/react": "^12.10.2",
     "html-to-image": "^1.11.13",
+    "mysql2": "^3.26.1",
     "next": "16.4.6",
+    "nodemailer": "10.6.4",
     "react": "19.2.4",
     "react-dom": "19.2.4"
   },
   "devDependencies": {
+    "@biomejs/biome": "^2.5.5",
     "@tailwindcss/postcss": "^4",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
-    "eslint": "^9",
-    "eslint-config-next": "16.4.6",
     "tailwindcss": "^4",
-    "tsx": "^4.21.0",
+    "tsx": "^4.23.1",
     "typescript": "^5"
   },
   "overrides": {
     "postcss": "8.5.23",
+    "sharp": "0.35.5",
     "source-map-js": "1.2.2"
   }
 }

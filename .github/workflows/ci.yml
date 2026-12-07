@@ -4,26 +4,53 @@ on:
   push:
     branches:
       - main
+      - FlowCodeEDU
   pull_request:
     branches:
       - main
+      - FlowCodeEDU
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: integration
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -pintegration"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+    env:
+      MYSQL_HOST: 127.0.0.1
+      MYSQL_PORT: 3306
+      MYSQL_USER: root
+      MYSQL_PASSWORD: integration
+      NEXT_TELEMETRY_DISABLED: 1
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Pin the isolated MySQL service public key
+        run: |
+          echo 'MYSQL_SERVER_PUBLIC_KEY<<FLOWCODE_MYSQL_KEY' >> "$GITHUB_ENV"
+          docker exec '${{ job.services.mysql.id }}' cat /var/lib/mysql/public_key.pem >> "$GITHUB_ENV"
+          echo >> "$GITHUB_ENV"
+          echo 'FLOWCODE_MYSQL_KEY' >> "$GITHUB_ENV"
 
       - name: Lint
         run: npm run lint
@@ -33,3 +60,8 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      - name: MySQL and HTTP integration tests
+        run: npm run test:integration
+        env:
+          FLOWCODE_INTEGRATION_SERVER: production
